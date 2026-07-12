@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบเช็คอินพนักงาน</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen px-4 py-8 md:py-12 antialiased">
+
+  <div class="max-w-md mx-auto space-y-6">
+    
+    <div class="bg-white rounded-2xl shadow-xl shadow-slate-100 p-6 border border-slate-100">
+      <div class="flex flex-col items-center mb-6">
+        <div class="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mb-2 font-bold text-xl">
+          📍
+        </div>
+        <h1 class="text-xl font-bold tracking-tight text-slate-900">ระบบเช็คอินพนักงาน</h1>
+        <p id="office-info" class="text-xs text-slate-500 mt-1">กำลังโหลดข้อมูลพิกัดออฟฟิศ...</p>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">รหัสพนักงาน</label>
+          <input
+            type="text"
+            id="employee-id"
+            placeholder="เช่น EMP001"
+            class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
+          />
+        </div>
+
+        <div id="message-box" class="p-3 rounded-xl text-xs font-medium hidden"></div>
+
+        <div class="grid grid-cols-2 gap-3 pt-2">
+          <button
+            id="btn-checkin"
+            onclick="handleCheckAction('CHECK_IN')"
+            class="flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-medium py-3 px-4 rounded-xl text-sm transition-all shadow-sm active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+          >
+            เช็คอิน
+          </button>
+          
+          <button
+            id="btn-checkout"
+            onclick="handleCheckAction('CHECK_OUT')"
+            class="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium py-3 px-4 rounded-xl text-sm transition-all shadow-sm active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+          >
+            เช็คเอาท์
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-xl shadow-slate-100 p-6 border border-slate-100">
+      <div class="flex items-center gap-2 mb-4 border-b border-slate-100 pb-3">
+        <span class="text-slate-400">🕒</span>
+        <h2 class="text-sm font-semibold text-slate-900">รายการเช็คอินล่าสุด (20 รายการ)</h2>
+      </div>
+
+      <div id="history-list" class="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+        <p class="text-xs text-center text-slate-400 py-6">กำลังโหลดประวัติ...</p>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // ⚠️ ใส่ URL และ Anon Key ของ Supabase ของคุณที่นี่
+    const SUPABASE_URL = "https://your-project-id.supabase.co";
+    const SUPABASE_ANON_KEY = "your-anon-key-here";
+
+    // เชื่อมต่อ Supabase
+    const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // พิกัดออฟฟิศเริ่มต้น (จะถูกเขียนทับเมื่อดึงข้อมูลจาก DB สำเร็จ)
+    let office = { lat: 13.7468, lng: 100.5352, radius: 50 };
+
+    // ฟังก์ชันคำนวณระยะทาง GPS (เมตร)
+    function getDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371e3; 
+      const phi1 = (lat1 * Math.PI) / 180;
+      const phi2 = (lat2 * Math.PI) / 180;
+      const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+      const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+      const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+                Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // ดึงข้อมูลตั้งค่าออฟฟิศจาก Supabase
+    async function fetchOfficeSettings() {
+      const { data, error } = await supabase.from('office_settings').select('*').single();
+      if (data && !error) {
+        office = { lat: data.latitude, lng: data.longitude, radius: data.radius_meters };
+        document.getElementById('office-info').innerText = `รัศมีกำหนด: ไม่เกิน ${office.radius} เมตรจากที่ทำงาน`;
+      }
+    }
+
+    // ดึงประวัติการเช็คอิน
+    async function fetchHistory() {
+      const { data, error } = await supabase
+        .from('check_in_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      const historyList = document.getElementById('history-list');
+      if (error || !data || data.length === 0) {
+        historyList.innerHTML = `<p class="text-xs text-center text-slate-400 py-6">ยังไม่มีประวัติการเช็คอิน</p>`;
+        return;
+      }
+
+      historyList.innerHTML = data.map(log => `
+        <div class="flex items-center justify-between py-3">
+          <div class="space-y-0.5">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold text-slate-800">${log.employee_id}</span>
+              <span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                log.type === 'CHECK_IN' ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600'
+              }">
+                ${log.type === 'CHECK_IN' ? 'เข้างาน' : 'ออกงาน'}
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400">
+              ${new Date(log.created_at).toLocaleString('th-TH')}
+            </p>
+          </div>
+          <div class="text-right">
+            <span class="text-[11px] text-slate-500 bg-slate-50 border border-slate-100 rounded-md px-1.5 py-0.5">
+              ห่าง ${log.distance_meters} ม.
+            </span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // แสดงข้อความแจ้งเตือน
+    function showMessage(text, type) {
+      const msgBox = document.getElementById('message-box');
+      msgBox.innerText = text;
+      msgBox.className = `p-3 rounded-xl text-xs font-medium ${type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`;
+    }
+
+    // ฟังก์ชันกดเช็คอิน / เช็คเอาท์
+    function handleCheckAction(type) {
+      const empIdInput = document.getElementById('employee-id');
+      const employeeId = empIdInput.value.trim();
+      const btnCheckin = document.getElementById('btn-checkin');
+      const btnCheckout = document.getElementById('btn-checkout');
+
+      if (!employeeId) {
+        showMessage('กรุณากรอกรหัสพนักงาน', 'error');
+        return;
+      }
+
+      // เปิดสถานะกำลังโหลด
+      btnCheckin.disabled = true;
+      btnCheckout.disabled = true;
+      showMessage('กำลังดึงพิกัด GPS...', 'success');
+
+      if (!navigator.geolocation) {
+        showMessage('เบราว์เซอร์ของคุณไม่รองรับระบบ GPS', 'error');
+        btnCheckin.disabled = false;
+        btnCheckout.disabled = false;
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          const userLat = position.coords.latitude;
+          const userLng = position.coords.longitude;
+
+          // คำนวณระยะห่าง
+          const distance = getDistance(userLat, userLng, office.lat, office.lng);
+
+          // ตรวจสอบระยะทางว่าเกินกว่าที่กำหนดไหม
+          if (distance > office.radius) {
+            showMessage(`คุณอยู่ห่างจากออฟฟิศเกินกำหนด (${distance.toFixed(1)} เมตร) ไม่สามารถลงเวลาได้`, 'error');
+            btnCheckin.disabled = false;
+            btnCheckout.disabled = false;
+            return;
+          }
+
+          // บันทึกลงฐานข้อมูล Supabase
+          const { error } = await supabase.from('check_in_logs').insert([
+            {
+              employee_id: employeeId,
+              type: type,
+              latitude: userLat,
+              longitude: userLng,
+              distance_meters: Math.round(distance),
+            },
+          ]);
+
+          if (error) {
+            showMessage('เกิดข้อผิดพลาดในการบันทึกข้อมูลลงฐานข้อมูล', 'error');
+          } else {
+            showMessage(`${type === 'CHECK_IN' ? 'เช็คอิน' : 'เช็คเอาท์'} สำเร็จ! (ห่างจากออฟฟิศ ${distance.toFixed(1)} เมตร)`, 'success');
+            empIdInput.value = ''; // เคลียร์ช่องกรอกรหัส
+            fetchHistory(); // อัปเดตรายการประวัติใหม่
+          }
+
+          btnCheckin.disabled = false;
+          btnCheckout.disabled = false;
+        },
+        (error) => {
+          let errorMsg = 'ไม่สามารถดึงตำแหน่งพิกัดของคุณได้';
+          if (error.code === 1) errorMsg = 'กรุณาอนุญาตสิทธิ์การเข้าถึง GPS บนอุปกรณ์ของคุณก่อน';
+          showMessage(errorMsg, 'error');
+          btnCheckin.disabled = false;
+          btnCheckout.disabled = false;
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    // เริ่มทำงานครั้งแรกเมื่อเปิดหน้าเว็บ
+    fetchOfficeSettings();
+    fetchHistory();
+  </script>
+</body>
+</html>
